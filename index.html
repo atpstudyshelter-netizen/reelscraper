@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>릴스 대본 추출기</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', -apple-system, sans-serif; background: #0f1117; color: #e0e0e0; min-height: 100vh; display: flex; justify-content: center; padding: 40px 20px; }
+  .container { max-width: 700px; width: 100%; }
+
+  .title { font-size: 28px; font-weight: 700; margin-bottom: 4px; text-align: center; }
+  .caption { color: #8b949e; font-size: 14px; margin-bottom: 32px; text-align: center; }
+
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 24px; margin-bottom: 20px; }
+  .card label { display: block; font-size: 13px; color: #8b949e; margin-bottom: 6px; }
+  .card input, .card textarea { width: 100%; padding: 10px 12px; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; color: #e0e0e0; font-size: 14px; font-family: inherit; }
+  .card input:focus, .card textarea:focus { outline: none; border-color: #58a6ff; }
+  .card textarea { min-height: 100px; resize: vertical; }
+  .hint { font-size: 11px; color: #484f58; margin-top: 4px; }
+
+  .keys-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+
+  .btn { padding: 14px 28px; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; transition: all .15s; width: 100%; }
+  .btn-primary { background: #238636; color: white; }
+  .btn-primary:hover { background: #2ea043; }
+  .btn-primary:disabled { background: #21262d; color: #484f58; cursor: not-allowed; }
+
+  .status { padding: 12px; font-size: 13px; color: #58a6ff; margin-top: 16px; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #30363d; border-top-color: #58a6ff; border-radius: 50%; animation: spin .6s linear infinite; margin-right: 6px; vertical-align: middle; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .result-card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 20px; margin-top: 16px; }
+  .result-card .url-label { font-size: 12px; color: #58a6ff; margin-bottom: 8px; word-break: break-all; }
+  .result-card .transcript { background: #0d1117; border: 1px solid #21262d; border-radius: 6px; padding: 14px; font-size: 14px; line-height: 1.8; white-space: pre-wrap; word-break: break-word; min-height: 60px; max-height: 400px; overflow-y: auto; }
+  .result-card .copy-btn { margin-top: 8px; padding: 6px 14px; background: #30363d; border: none; border-radius: 6px; color: #e0e0e0; font-size: 12px; cursor: pointer; }
+  .result-card .copy-btn:hover { background: #3d444d; }
+
+  .error { color: #f85149; font-size: 13px; margin-top: 8px; }
+  .success { color: #3fb950; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="title">🎬 릴스 대본 추출기</div>
+  <div class="caption">인스타그램 릴스 URL을 넣으면 대본(스크립트)을 추출합니다.</div>
+
+  <div class="card">
+    <div class="keys-row">
+      <div>
+        <label>Apify API Token</label>
+        <input type="password" id="apifyToken" value="apify_api_KRTBWu35c89yagft4G0PYLWhBXNYth1pRwQ9">
+      </div>
+      <div>
+        <label>OpenAI API Key</label>
+        <input type="password" id="openaiKey" value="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">
+      </div>
+    </div>
+
+    <label>릴스 URL</label>
+    <textarea id="urlInput" placeholder="릴스 URL을 붙여넣기 (여러 개면 한 줄에 하나씩)&#10;&#10;예: https://www.instagram.com/reel/ABC123/"></textarea>
+    <div class="hint">여러 개 입력 가능. 한 줄에 하나씩.</div>
+
+    <div style="margin-top:16px;">
+      <button class="btn btn-primary" id="goBtn" onclick="go()">🎙️ 대본 추출</button>
+    </div>
+    <div id="status" class="status"></div>
+  </div>
+
+  <div id="results"></div>
+</div>
+
+<script>
+const el = id => document.getElementById(id);
+
+async function go() {
+  const token = el('apifyToken').value.trim();
+  const routerKey = el('openaiKey').value.trim();
+  const raw = el('urlInput').value.trim();
+
+  if (!token) { setErr('Apify API Token을 입력해주세요.'); return; }
+  if (!routerKey) { setErr('OpenAI API Key를 입력해주세요.'); return; }
+  if (!raw) { setErr('릴스 URL을 입력해주세요.'); return; }
+
+  const urls = raw.split('\n').map(u => u.trim()).filter(u => u.includes('instagram.com'));
+  if (urls.length === 0) { setErr('유효한 인스타그램 URL이 없습니다.'); return; }
+
+  el('goBtn').disabled = true;
+  el('results').innerHTML = '';
+
+  for (let i = 0; i < urls.length; i++) {
+    const url = urls[i];
+    setLoading(`[${i + 1}/${urls.length}] ${url} — 비디오 URL 조회 중...`);
+
+    try {
+      // 1) Apify로 비디오 URL 가져오기
+      const videoUrl = await getVideoUrl(token, url);
+      if (!videoUrl) {
+        addResult(url, null, '비디오 URL을 가져올 수 없습니다.');
+        continue;
+      }
+
+      // 2) 비디오 다운로드
+      setLoading(`[${i + 1}/${urls.length}] ${url} — 비디오 다운로드 중...`);
+      const videoBlob = await downloadVideo(videoUrl);
+
+      // 3) Whisper로 대본 추출
+      setLoading(`[${i + 1}/${urls.length}] ${url} — 대본 추출 중 (Whisper)...`);
+      const transcript = await whisper(routerKey, videoBlob);
+
+      addResult(url, transcript, null);
+    } catch (err) {
+      addResult(url, null, err.message);
+    }
+  }
+
+  setDone(`✅ ${urls.length}개 릴스 처리 완료`);
+  el('goBtn').disabled = false;
+}
+
+// ── Apify: 비디오 URL 조회 ──
+async function getVideoUrl(token, reelUrl) {
+  const actorId = 'apify~instagram-scraper';
+
+  // Actor 실행
+  const runRes = await fetch(`https://api.apify.com/v2/acts/${actorId}/runs?token=${token}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ directUrls: [reelUrl], resultsType: 'posts', resultsLimit: 1 }),
+  });
+
+  if (!runRes.ok) {
+    const text = await runRes.text();
+    throw new Error(`Apify 실행 실패 (${runRes.status}): ${text}`);
+  }
+
+  const runData = await runRes.json();
+  const runId = runData.data.id;
+  const datasetId = runData.data.defaultDatasetId;
+
+  // 완료 대기
+  for (let i = 0; i < 60; i++) {
+    await sleep(3000);
+    const sr = await fetch(`https://api.apify.com/v2/actor-runs/${runId}?token=${token}`);
+    const sd = await sr.json();
+    const st = sd.data.status;
+    if (st === 'SUCCEEDED') break;
+    if (st === 'FAILED' || st === 'ABORTED' || st === 'TIMED-OUT')
+      throw new Error(`Apify 실행 실패: ${st}`);
+  }
+
+  // 데이터 가져오기
+  const dsRes = await fetch(`https://api.apify.com/v2/datasets/${datasetId}/items?token=${token}`);
+  const items = await dsRes.json();
+
+  if (items.length > 0) {
+    return items[0].videoUrl || items[0].video_url || '';
+  }
+  return '';
+}
+
+// ── 비디오 다운로드 ──
+async function downloadVideo(videoUrl) {
+  const res = await fetch(videoUrl);
+  if (!res.ok) throw new Error(`비디오 다운로드 실패 (${res.status})`);
+  return await res.blob();
+}
+
+// ── Whisper 대본 추출 ──
+async function whisper(routerKey, videoBlob) {
+  const formData = new FormData();
+  formData.append('file', videoBlob, 'video.mp4');
+  formData.append('model', 'whisper-1');
+  formData.append('language', 'ko');
+
+  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${routerKey}` },
+    body: formData,
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error?.message || `Whisper 오류 (${res.status})`);
+  }
+
+  const data = await res.json();
+  return data.text || '(음성이 감지되지 않았습니다)';
+}
+
+// ── 유틸 ──
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+function setLoading(msg) {
+  el('status').innerHTML = `<span class="spinner"></span>${msg}`;
+}
+function setDone(msg) {
+  el('status').innerHTML = `<span class="success">${msg}</span>`;
+}
+function setErr(msg) {
+  el('status').innerHTML = `<span class="error">${msg}</span>`;
+}
+
+function addResult(url, transcript, error) {
+  const div = document.createElement('div');
+  div.className = 'result-card';
+
+  if (error) {
+    div.innerHTML = `
+      <div class="url-label">🔗 ${url}</div>
+      <div class="error">❌ ${error}</div>
+    `;
+  } else {
+    const id = 'tr_' + Math.random().toString(36).slice(2);
+    div.innerHTML = `
+      <div class="url-label">🔗 ${url}</div>
+      <div class="transcript" id="${id}">${transcript}</div>
+      <button class="copy-btn" onclick="copyText('${id}')">📋 복사</button>
+    `;
+  }
+
+  el('results').appendChild(div);
+}
+
+function copyText(id) {
+  const text = document.getElementById(id).textContent;
+  navigator.clipboard.writeText(text).then(() => {
+    const btn = document.getElementById(id).nextElementSibling;
+    btn.textContent = '✅ 복사됨!';
+    setTimeout(() => btn.textContent = '📋 복사', 1500);
+  });
+}
+</script>
+</body>
+</html>
